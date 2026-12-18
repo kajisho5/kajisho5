@@ -451,15 +451,15 @@ def timeline(d):
         months.append((yy_, mm_))
         yy_, mm_ = (yy_, mm_ - 1) if mm_ > 1 else (yy_ - 1, 12)
     months.reverse()
-    x0, pitch, ch = 138, 20, 22
+    x0, pitch, ch, rowp = 138, 20, 16, 24   # マスは正方形(16x16)
     for day in (1, 5, 10, 15, 20, 25, 30):
         w = outline(str(day), MONO, 17, 0, 0, DIM)[1]
         o.append(txt(str(day), MONO, 17, x0 + (day - 1) * pitch + (pitch - 4 - w) / 2, y + 52, DIM))
     shades = [LINE, "#1f6b4c", "#2aa06b", GREEN]
     today = d['generated'][:10]
     for r, (yr, mo) in enumerate(months):
-        yy = y + 68 + r * 30
-        o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 18, INK))
+        yy = y + 68 + r * rowp
+        o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 15, INK))
         last_day = (datetime.date(yr + (mo == 12), mo % 12 + 1, 1) - datetime.timedelta(days=1)).day
         total = 0
         for day in range(1, last_day + 1):
@@ -468,8 +468,8 @@ def timeline(d):
             n = per_day.get(key, 0); total += n
             lvl = 0 if not n else 1 + min(2, int((n - 1) / max(peak - 1, 1) * 2.999))
             o.append(f'<rect x="{x0 + (day-1)*pitch}" y="{yy}" width="{pitch-4}" height="{ch}" fill="{shades[lvl]}"/>')
-        o.append(txt(num(total), MONO, 19, W - 32, yy + 18, INK, "end"))
-    y += 68 + len(months) * 30 + 10
+        o.append(txt(num(total), MONO, 19, W - 32, yy + 15, INK, "end"))
+    y += 68 + len(months) * rowp + 10
     lx = W - 32
     for label, col in (("More", None), (None, shades[3]), (None, shades[2]), (None, shades[1]), (None, shades[0]), ("Less", None)):
         if label:
