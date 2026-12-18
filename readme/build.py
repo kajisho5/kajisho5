@@ -308,13 +308,14 @@ def fetch():
                 pageInfo{hasNextPage endCursor} nodes{createdAt state}}}}''', ['repository', 'issues'], l=USER, name=r['name']):
                 if n['createdAt'] < iso(since): break
                 issues[n['state'].lower()] += 1
-    rel = graphql('''query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-      releases(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{tagName publishedAt isDraft}}}}''',
-                  owner=USER, name=FEATURED)['repository']['releases']
-    releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel['nodes'] if n['publishedAt'] and not n['isDraft']]
+    rel = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
+      releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+        pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=FEATURED)
+           if n['publishedAt'] and not n['isDraft']]
+    releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel]
     return dict(generated=iso(now), commits=commits, weeks=weeks, languages=sorted(langs.items(), key=lambda kv: -kv[1]),
                 prs=prs, issues=issues, stars=dict(total=stars_total, featured=featured), repositories=len(repos),
-                releases=dict(total=rel['totalCount'], items=releases))
+                releases=dict(total=len(releases), items=releases))
 
 
 # ====================== 部品 ======================
