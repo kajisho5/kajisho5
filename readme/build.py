@@ -390,7 +390,7 @@ def stats(d):
         m = int(w['start'][5:7])
         if m != last and (i == 0 or int(w['start'][8:10]) <= 7):
             nxt = next((j for j in range(i + 1, len(weeks)) if int(weeks[j]['start'][5:7]) != m), len(weeks))
-            if nxt - i >= 3:   # 端の半端な月は、次の月の数字と重なるので出さない
+            if i or nxt - i >= 3:   # 左端の半端な月は、次の月の数字と重なるので出さない
                 o.append(txt(str(m), MONO, 19, 32 + i * bw, base + 32, DIM))
         last = m
     y = base + 56; o.append(rule(y))
