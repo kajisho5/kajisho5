@@ -3,13 +3,14 @@
 
 - hero.svg     動くロゴと3つの計器。数字なし
 - stats.svg    公開リポから数えた数字の枠(過去12か月のコミット・言語・PR・Issue、スター、リポ数)
-- timeline.svg ffmpeg-skill のリリース履歴(月ごとの行に日ごとのマス)
+- timeline.svg 公開リポのリリース履歴(月ごとの行に日ごとのマス)。載せないリポは RELEASE_EXCLUDE の説明を参照
 - link-*.svg / footer.svg  リンクと末尾
 
 READMEの画像は外部のフォントを読めないので、文字はすべてアウトライン(パス)にして埋め込む。
 数字の枠は .github/workflows/readme.yml が毎日作り直す。手で更新する所はない。
 
-載せるリポは ffmpeg-skill だけ。ほかのリポの名前は、画像にも代替テキストにも出さない。
+ロゴの下とスターの内訳で名前を出すリポは ffmpeg-skill だけ。
+リリースの履歴には、基盤とAppleのアプリを除いた公開リポの名前が出る。
 
 使い方:
     pip install fonttools uharfbuzz
@@ -30,7 +31,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GT = json.loads((ROOT / 'readme' / 'goodtimes.json').read_text(encoding='utf-8'))
 FONT_DIR = ROOT / 'readme' / 'fonts'
 USER = 'kajisho5'
-FEATURED = 'ffmpeg-skill'   # 名前を出してよい唯一のリポ
+FEATURED = 'ffmpeg-skill'   # ロゴの下とスターの内訳で名前を出すリポ
+# リリースの履歴に載せないリポ。載せるのは「下のどれにも当たらない公開リポ」だけ。
+#   1) ここに名前を書いたもの(配布やインフラ用の基盤)
+#   2) 主な言語が Swift のもの(Appleのアプリ)
+#   3) TestFlight へ送るワークフローを持つもの(iPhoneアプリ)
+# 2) に当たるが載せたいリポは RELEASE_INCLUDE に名前を書く。
+RELEASE_EXCLUDE = {'tower', 'runway', 'hangar', 'kajisho5'}
+RELEASE_INCLUDE = set()
 W, H = 840, 800
 SANS, BOLD, MONO = 'Geist-Regular.ttf', 'Geist-Bold.ttf', 'GeistMono-Regular.ttf'
 G2, G3 = "#6b7079", "#454a52"   # 2番目・3番目の区分の灰色
@@ -266,13 +274,16 @@ def fetch():
         chunk = repos[i:i + 30]
         parts = ''.join(f'''r{k}:repository(owner:$l,name:{json.dumps(r["name"])}){{
           defaultBranchRef{{target{{... on Commit{{history(since:$since,author:{{id:$id}}){{totalCount}}}}}}}}
-          pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}}}}''' for k, r in enumerate(chunk))
+          pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}} releases{{totalCount}}
+          wf:object(expression:"HEAD:.github/workflows"){{... on Tree{{entries{{name}}}}}}}}''' for k, r in enumerate(chunk))
         d = graphql(f'query($l:String!,$since:GitTimestamp!,$id:ID!){{{parts}}}', l=USER, since=iso(since), id=uid)
         for k, r in enumerate(chunk):
             n = d[f'r{k}']
             ref = n['defaultBranchRef']
             totals[r['name']] = dict(commits=ref['target']['history']['totalCount'] if ref else 0,
-                                     prs=n['pullRequests']['totalCount'], issues=n['issues']['totalCount'])
+                                     prs=n['pullRequests']['totalCount'], issues=n['issues']['totalCount'],
+                                     releases=n['releases']['totalCount'],
+                                     testflight=any('testflight' in e['name'].lower() for e in ((n['wf'] or {}).get('entries') or [])))
     # 2) コミットの日付(週ごとの段と言語の割合に使う)
     start = (now.astimezone(JST).date() - datetime.timedelta(days=(now.astimezone(JST).weekday() + 1) % 7 + 52 * 7))
     weeks = [dict(start=(start + datetime.timedelta(days=7 * i)).isoformat(), count=0) for i in range(53)]
@@ -308,11 +319,21 @@ def fetch():
                 pageInfo{hasNextPage endCursor} nodes{createdAt state}}}}''', ['repository', 'issues'], l=USER, name=r['name']):
                 if n['createdAt'] < iso(since): break
                 issues[n['state'].lower()] += 1
-    rel = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
-      releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
-        pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=FEATURED)
-           if n['publishedAt'] and not n['isDraft']]
-    releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel]
+    def shown(r):
+        if r['name'] in RELEASE_INCLUDE: return True
+        if r['name'] in RELEASE_EXCLUDE or totals[r['name']]['testflight']: return False
+        return (r['primaryLanguage'] or {}).get('name') != 'Swift'
+    releases = []
+    for r in repos:
+        if not totals[r['name']]['releases'] or not shown(r): continue
+        got = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
+          releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+            pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=r['name'])
+               if n['publishedAt'] and not n['isDraft']]
+        releases += [dict(repo=r['name'], tag=n['tagName'], date=n['publishedAt'][:10], at=n['publishedAt']) for n in got]
+        if got: print(f"releases: {r['name']} {len(got)}")
+    releases.sort(key=lambda x: x['at'], reverse=True)
+    for x in releases: del x['at']
     return dict(generated=iso(now), commits=commits, weeks=weeks, languages=sorted(langs.items(), key=lambda kv: -kv[1]),
                 prs=prs, issues=issues, stars=dict(total=stars_total, featured=featured), repositories=len(repos),
                 releases=dict(total=len(releases), items=releases))
@@ -337,8 +358,8 @@ def head(title, right, y=0):
     return txt(title, BOLD, 34, 32, y + 60, INK) + (txt(right, SANS, 21, W - 32, y + 60, DIM, "end") if right else '') + rule(y + 86)
 
 
-def split_bar(y, parts):
-    """区分つきの横棒。parts は (値, 色)。合計が0なら地の色の棒だけ。"""
+def split_bar(y, parts, delay=0.0):
+    """区分つきの横棒。parts は (値, 色)。合計が0なら地の色の棒だけ。左から伸びて現れる。"""
     total = sum(v for v, _ in parts)
     full = W - 64
     if not total:
@@ -349,7 +370,7 @@ def split_bar(y, parts):
         w = full * v / total
         out.append(f'<rect x="{x:.1f}" y="{y}" width="{max(w - (3 if i < len(live) - 1 else 0), 1.5):.1f}" height="10" fill="{c}"/>')
         x += w
-    return ''.join(out)
+    return f'<g class="grow" style="animation-delay:{delay:.2f}s">' + ''.join(out) + '</g>'
 
 
 def legend(y, items, x=32):
@@ -379,12 +400,16 @@ def stats(d):
     peak = max([w['count'] for w in weeks] + [1])
     bw, base, segs = (W - 64) / len(weeks), y + 180, 12
     cells = []
+    first_lit = next((k for k, w in enumerate(weeks) if w['count']), 0)
     for i, w in enumerate(weeks):
         lit = 0 if not w['count'] else max(1, round(w['count'] / peak * segs))
         x = 32 + i * bw
-        cells.append(f'<rect x="{x+1.5:.1f}" y="{base-6}" width="{bw-3:.1f}" height="6" fill="{LINE}"/>' if not lit else
-                     ''.join(f'<rect x="{x+1.5:.1f}" y="{base-(k+1)*9+3}" width="{bw-3:.1f}" height="6" fill="{GREEN if k < 8 else AMBER if k < 11 else RED}"/>' for k in range(lit)))
-    o.append(f'<clipPath id="sw"><rect class="sweep" x="32" y="{y+60}" width="{W-64}" height="130"/></clipPath><g clip-path="url(#sw)">{"".join(cells)}</g>')
+        if not lit:
+            cells.append(f'<rect x="{x+1.5:.1f}" y="{base-6}" width="{bw-3:.1f}" height="6" fill="{LINE}"/>')
+        else:   # 1本ずつ、左から順に下から立ち上がる
+            cells.append(f'<g class="col" style="animation-delay:{0.3 + (i-first_lit)*0.05:.2f}s">' + ''.join(
+                f'<rect x="{x+1.5:.1f}" y="{base-(k+1)*9+3}" width="{bw-3:.1f}" height="6" fill="{GREEN if k < 8 else AMBER if k < 11 else RED}"/>' for k in range(lit)) + '</g>')
+    o.append(''.join(cells))
     last = None
     for i, w in enumerate(weeks):   # 月の数字は、その月が始まる週の位置に置く
         m = int(w['start'][5:7])
@@ -399,7 +424,7 @@ def stats(d):
     langs = d['languages'][:5]
     lt = sum(v for _, v in d['languages'])
     cols = [GREEN, "#00c8c8", AMBER, "#c800c8", DIM]
-    o.append(split_bar(y + 68, [(v, cols[i]) for i, (_, v) in enumerate(langs)]))
+    o.append(split_bar(y + 68, [(v, cols[i]) for i, (_, v) in enumerate(langs)], 1.9))
     if langs:
         half = (len(langs) + 1) // 2
         for i, (name, v) in enumerate(langs):
@@ -423,11 +448,13 @@ def stats(d):
         o.append(txt(name, SANS, 22, 32, y + 50, INK)); o.append(txt(num(total), MONO, 34, W - 32, y + 54, INK, "end"))
         if parts is None:
             y += 84; continue
-        o.append(split_bar(y + 76, [(v, col) for _, v, col in parts]))
+        o.append(split_bar(y + 76, [(v, col) for _, v, col in parts], 2.2 + i * 0.25))
         frag, h = legend(y + 122, [(n, num(v), col) for n, v, col in parts]); o.append(frag)
         y += 122 + h - 4
-    css = (f".sweep{{transform-origin:32px 0;animation:sweep 12s cubic-bezier(.6,0,.2,1) infinite}}"
-           f"@keyframes sweep{{0%{{transform:scaleX(0)}}14%,100%{{transform:scaleX(1)}}}}")
+    css = (f".col{{transform-origin:0 {base}px;animation:rise 12s cubic-bezier(.2,.8,.2,1) infinite backwards}}"
+           f"@keyframes rise{{0%{{transform:scaleY(0)}}5%,100%{{transform:scaleY(1)}}}}"
+           f".grow{{transform-origin:32px 0;animation:grow 12s cubic-bezier(.6,0,.2,1) infinite backwards}}"
+           f"@keyframes grow{{0%{{transform:scaleX(0)}}7%,100%{{transform:scaleX(1)}}}}")
     return svg(y + 16, ''.join(o), "GitHub activity in public repositories, last year", css)
 
 
@@ -435,12 +462,12 @@ def stats(d):
 def timeline(d):
     rel = d['releases']
     items = rel['items']
-    o = [head("Releases", f"{FEATURED}, {num(rel['total'])} releases")]
+    o = [head("Releases", f"{num(rel['total'])} releases")]
     y = 86
     this_year = int(d['generated'][:4])
     if not items:
         o.append(txt("No releases yet", SANS, 22, 32, y + 56, DIM))
-        return svg(y + 96, ''.join(o), f"{FEATURED} releases")
+        return svg(y + 96, ''.join(o), "Releases")
     # 月ごとの行に、日ごとのマスを並べる(最初のリリースの月から今月まで。長くなったら直近12か月)
     per_day = {}
     for i in items: per_day[i['date']] = per_day.get(i['date'], 0) + 1
@@ -451,15 +478,15 @@ def timeline(d):
         months.append((yy_, mm_))
         yy_, mm_ = (yy_, mm_ - 1) if mm_ > 1 else (yy_ - 1, 12)
     months.reverse()
-    x0, pitch, ch = 138, 20, 22
+    x0, pitch, ch, rowp = 138, 20, 16, 24   # マスは正方形(16x16)
     for day in (1, 5, 10, 15, 20, 25, 30):
         w = outline(str(day), MONO, 17, 0, 0, DIM)[1]
         o.append(txt(str(day), MONO, 17, x0 + (day - 1) * pitch + (pitch - 4 - w) / 2, y + 52, DIM))
     shades = [LINE, "#1f6b4c", "#2aa06b", GREEN]
     today = d['generated'][:10]
     for r, (yr, mo) in enumerate(months):
-        yy = y + 68 + r * 30
-        o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 18, INK))
+        yy = y + 68 + r * rowp
+        o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 15, INK))
         last_day = (datetime.date(yr + (mo == 12), mo % 12 + 1, 1) - datetime.timedelta(days=1)).day
         total = 0
         for day in range(1, last_day + 1):
@@ -467,9 +494,11 @@ def timeline(d):
             if key > today: break   # まだ来ていない日は描かない
             n = per_day.get(key, 0); total += n
             lvl = 0 if not n else 1 + min(2, int((n - 1) / max(peak - 1, 1) * 2.999))
-            o.append(f'<rect x="{x0 + (day-1)*pitch}" y="{yy}" width="{pitch-4}" height="{ch}" fill="{shades[lvl]}"/>')
-        o.append(txt(num(total), MONO, 19, W - 32, yy + 18, INK, "end"))
-    y += 68 + len(months) * 30 + 10
+            anim = f' class="cell" style="animation-delay:{(day-1)*0.05 + r*0.12:.2f}s"' if lvl else ''
+            o.append(f'<rect{anim} x="{x0 + (day-1)*pitch}" y="{yy}" width="{pitch-4}" height="{ch}" fill="{shades[lvl]}"/>')
+        o.append(txt(num(total), MONO, 19, W - 32, yy + 15, INK, "end"))
+    o.append(f'<rect class="scan" x="{x0-3}" y="{y+62}" width="2" height="{len(months)*rowp+4}" fill="{INK}"/>')
+    y += 68 + len(months) * rowp + 10
     lx = W - 32
     for label, col in (("More", None), (None, shades[3]), (None, shades[2]), (None, shades[1]), (None, shades[0]), ("Less", None)):
         if label:
@@ -478,10 +507,15 @@ def timeline(d):
             lx -= 18; o.append(f'<rect x="{lx}" y="{y+5}" width="18" height="18" fill="{col}"/>'); lx -= 6
     y += 56
     o.append(txt("Latest", SANS, 22, 32, y + 20, DIM)); y += 40; o.append(rule(y))
-    for i in items[:6]:
-        o.append(txt(i['date'], MONO, 21, 32, y + 42, DIM)); o.append(txt(f"{FEATURED} {i['tag']}"[:44], SANS, 23, 250, y + 42, INK))
+    for k, i in enumerate(items[:6]):
+        if not k: o.append(f'<circle class="tally" cx="{W-38}" cy="{y+35}" r="6" fill="{RED}"/>')
+        o.append(txt(i['date'], MONO, 21, 32, y + 42, DIM)); o.append(txt(f"{i['repo']} {i['tag']}"[:44], SANS, 23, 250, y + 42, INK))
         y += 64; o.append(rule(y))
-    return svg(y + 28, ''.join(o), f"{FEATURED} releases")
+    css = (f".cell{{animation:lit 10s linear infinite backwards}}@keyframes lit{{0%{{opacity:.2}}3%,100%{{opacity:1}}}}"
+           f".scan{{opacity:0;animation:scan 10s linear infinite}}"
+           f"@keyframes scan{{0%{{transform:translateX(0);opacity:.7}}16%{{transform:translateX({31*pitch}px);opacity:.7}}17%,100%{{transform:translateX({31*pitch}px);opacity:0}}}}"
+           f".tally{{animation:tally 1.6s steps(1) infinite}}@keyframes tally{{50%{{opacity:.15}}}}")
+    return svg(y + 28, ''.join(o), "Releases", css)
 
 
 # ====================== リンクと末尾 ======================
@@ -491,18 +525,29 @@ def link(label):
     ax, ay, s = w - 24 - 14, 50, 14
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{label}"><title>{label}</title>'
             f'<rect width="{w}" height="{h}" fill="{BG}"/><rect x=".75" y=".75" width="{w-1.5}" height="{h-1.5}" fill="none" stroke="{LINE}" stroke-width="1.5"/>{f}'
-            f'<path d="M{ax} {ay} L{ax+s} {ay-s} M{ax+2} {ay-s} H{ax+s} V{ay-2}" stroke="{DIM}" stroke-width="2.2" fill="none" stroke-linecap="square"/></svg>\n')
+            f'<style>.n{{animation:n 1.8s ease-in-out infinite}}@keyframes n{{50%{{transform:translate(4px,-4px)}}}}@media (prefers-reduced-motion:reduce){{.n{{animation:none}}}}</style>'
+            f'<path class="n" d="M{ax} {ay} L{ax+s} {ay-s} M{ax+2} {ay-s} H{ax+s} V{ay-2}" stroke="{DIM}" stroke-width="2.2" fill="none" stroke-linecap="square"/></svg>\n')
 
 
 def footer():
     g = GT['SEVENTHWELL']
+    cx, cy, rr = 32 + 18, 62, 15
+    pts = ring_pts(cx, cy, rr)
+    wx, wy = pts[6]
     o = []
-    for i, (x, y) in enumerate(ring_pts(32 + 18, 62, 15)):
+    for i, (x, y) in enumerate(pts):
         o.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.2" fill="none" stroke="{INK}" stroke-width=".9"/>' if i == 6 else f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.7" fill="{INK}"/>')
+    o.append(f'<circle class="fill" cx="{wx:.1f}" cy="{wy:.1f}" r="1.5" fill="{GLOW}"/>')
+    o.append(f'<circle class="orbit" cx="{cx}" cy="{cy-rr}" r="2.7" fill="{GLOW}"/>')
     o.append(gt_path(g['d'], g['x'], 32 + 50, 50, 24, 'SEVENTHWELL', INK))
     o.append(rule(108))
     o.append(txt("© SEVENTHWELL", SANS, 20, 32, 152, DIM)); o.append(txt("seventh-well.com", SANS, 20, W - 32, 152, DIM, "end"))
-    return svg(188, ''.join(o), "SEVENTHWELL")
+    turn = 360 * 6 / 7
+    css = (f".orbit{{opacity:0;transform-origin:{cx}px {cy}px;animation:orbit 7s linear infinite}}"
+           f"@keyframes orbit{{0%{{transform:rotate(0);opacity:1}}70%{{transform:rotate({turn:.2f}deg);opacity:1}}72%,100%{{transform:rotate({turn:.2f}deg);opacity:0}}}}"
+           f".fill{{transform-origin:{wx:.1f}px {wy:.1f}px;animation:fill 7s ease-out infinite}}"
+           f"@keyframes fill{{0%,69%{{transform:scale(0)}}74%{{transform:scale(1.4)}}80%,92%{{transform:scale(1)}}100%{{transform:scale(0)}}}}")
+    return svg(188, ''.join(o), "SEVENTHWELL", css)
 
 
 LINKS = [("seventh-well.com", "link-web"), ("X", "link-x"), ("LinkedIn", "link-linkedin")]
