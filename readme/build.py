@@ -3,7 +3,7 @@
 
 - hero.svg     動くロゴと3つの計器。数字なし
 - stats.svg    公開リポから数えた数字の枠(過去12か月のコミット・言語・PR・Issue、スター、リポ数)
-- timeline.svg ffmpeg-skill のリリース履歴
+- timeline.svg ffmpeg-skill のリリース履歴(月ごとの行に日ごとのマス)
 - link-*.svg / footer.svg  リンクと末尾
 
 READMEの画像は外部のフォントを読めないので、文字はすべてアウトライン(パス)にして埋め込む。
@@ -441,24 +441,35 @@ def timeline(d):
     if not items:
         o.append(txt("No releases yet", SANS, 22, 32, y + 56, DIM))
         return svg(y + 96, ''.join(o), f"{FEATURED} releases")
-    years = list(range(this_year, min(int(i['date'][:4]) for i in items) - 1, -1))[:5]
-    grid = {(int(i['date'][:4]), int(i['date'][5:7])): 0 for i in items}
-    for i in items: grid[(int(i['date'][:4]), int(i['date'][5:7]))] += 1
-    peak = max(grid.values())
-    x0, cw = 138, 47
-    for m in range(12):
-        w = outline(str(m + 1), MONO, 19, 0, 0, DIM)[1]
-        o.append(txt(str(m + 1), MONO, 19, x0 + m * cw + (cw - 6 - w) / 2, y + 56, DIM))
+    # 月ごとの行に、日ごとのマスを並べる(最初のリリースの月から今月まで。長くなったら直近12か月)
+    per_day = {}
+    for i in items: per_day[i['date']] = per_day.get(i['date'], 0) + 1
+    peak = max(per_day.values())
+    first = min(i['date'] for i in items)
+    months, (yy_, mm_) = [], (this_year, int(d['generated'][5:7]))
+    while (yy_, mm_) >= (int(first[:4]), int(first[5:7])) and len(months) < 12:
+        months.append((yy_, mm_))
+        yy_, mm_ = (yy_, mm_ - 1) if mm_ > 1 else (yy_ - 1, 12)
+    months.reverse()
+    x0, pitch, ch = 138, 20, 22
+    for day in (1, 5, 10, 15, 20, 25, 30):
+        w = outline(str(day), MONO, 17, 0, 0, DIM)[1]
+        o.append(txt(str(day), MONO, 17, x0 + (day - 1) * pitch + (pitch - 4 - w) / 2, y + 52, DIM))
     shades = [LINE, "#1f6b4c", "#2aa06b", GREEN]
-    for r, yr in enumerate(years):
-        yy = y + 78 + r * 46
-        o.append(txt(str(yr), MONO, 21, 32, yy + 27, INK))
-        for m in range(12):
-            n = grid.get((yr, m + 1), 0)
+    today = d['generated'][:10]
+    for r, (yr, mo) in enumerate(months):
+        yy = y + 68 + r * 30
+        o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 18, INK))
+        last_day = (datetime.date(yr + (mo == 12), mo % 12 + 1, 1) - datetime.timedelta(days=1)).day
+        total = 0
+        for day in range(1, last_day + 1):
+            key = f"{yr}-{mo:02d}-{day:02d}"
+            if key > today: break   # まだ来ていない日は描かない
+            n = per_day.get(key, 0); total += n
             lvl = 0 if not n else 1 + min(2, int((n - 1) / max(peak - 1, 1) * 2.999))
-            o.append(f'<rect x="{x0 + m*cw}" y="{yy}" width="{cw-6}" height="36" fill="{shades[lvl]}"/>')
-        o.append(txt(num(sum(v for (a, _), v in grid.items() if a == yr)), MONO, 21, W - 32, yy + 27, INK, "end"))
-    y += 78 + len(years) * 46 + 14
+            o.append(f'<rect x="{x0 + (day-1)*pitch}" y="{yy}" width="{pitch-4}" height="{ch}" fill="{shades[lvl]}"/>')
+        o.append(txt(num(total), MONO, 19, W - 32, yy + 18, INK, "end"))
+    y += 68 + len(months) * 30 + 10
     lx = W - 32
     for label, col in (("More", None), (None, shades[3]), (None, shades[2]), (None, shades[1]), (None, shades[0]), ("Less", None)):
         if label:
