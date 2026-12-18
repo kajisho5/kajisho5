@@ -3,13 +3,14 @@
 
 - hero.svg     動くロゴと3つの計器。数字なし
 - stats.svg    公開リポから数えた数字の枠(過去12か月のコミット・言語・PR・Issue、スター、リポ数)
-- timeline.svg ffmpeg-skill のリリース履歴(月ごとの行に日ごとのマス)
+- timeline.svg 公開リポのリリース履歴(月ごとの行に日ごとのマス)。載せないリポは RELEASE_EXCLUDE の説明を参照
 - link-*.svg / footer.svg  リンクと末尾
 
 READMEの画像は外部のフォントを読めないので、文字はすべてアウトライン(パス)にして埋め込む。
 数字の枠は .github/workflows/readme.yml が毎日作り直す。手で更新する所はない。
 
-載せるリポは ffmpeg-skill だけ。ほかのリポの名前は、画像にも代替テキストにも出さない。
+ロゴの下とスターの内訳で名前を出すリポは ffmpeg-skill だけ。
+リリースの履歴には、基盤とAppleのアプリを除いた公開リポの名前が出る。
 
 使い方:
     pip install fonttools uharfbuzz
@@ -30,7 +31,14 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GT = json.loads((ROOT / 'readme' / 'goodtimes.json').read_text(encoding='utf-8'))
 FONT_DIR = ROOT / 'readme' / 'fonts'
 USER = 'kajisho5'
-FEATURED = 'ffmpeg-skill'   # 名前を出してよい唯一のリポ
+FEATURED = 'ffmpeg-skill'   # ロゴの下とスターの内訳で名前を出すリポ
+# リリースの履歴に載せないリポ。載せるのは「下のどれにも当たらない公開リポ」だけ。
+#   1) ここに名前を書いたもの(配布やインフラ用の基盤)
+#   2) 主な言語が Swift のもの(Appleのアプリ)
+#   3) TestFlight へ送るワークフローを持つもの(iPhoneアプリ)
+# 2) に当たるが載せたいリポは RELEASE_INCLUDE に名前を書く。
+RELEASE_EXCLUDE = {'tower', 'runway', 'hangar', 'kajisho5'}
+RELEASE_INCLUDE = set()
 W, H = 840, 800
 SANS, BOLD, MONO = 'Geist-Regular.ttf', 'Geist-Bold.ttf', 'GeistMono-Regular.ttf'
 G2, G3 = "#6b7079", "#454a52"   # 2番目・3番目の区分の灰色
@@ -266,13 +274,16 @@ def fetch():
         chunk = repos[i:i + 30]
         parts = ''.join(f'''r{k}:repository(owner:$l,name:{json.dumps(r["name"])}){{
           defaultBranchRef{{target{{... on Commit{{history(since:$since,author:{{id:$id}}){{totalCount}}}}}}}}
-          pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}}}}''' for k, r in enumerate(chunk))
+          pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}} releases{{totalCount}}
+          wf:object(expression:"HEAD:.github/workflows"){{... on Tree{{entries{{name}}}}}}}}''' for k, r in enumerate(chunk))
         d = graphql(f'query($l:String!,$since:GitTimestamp!,$id:ID!){{{parts}}}', l=USER, since=iso(since), id=uid)
         for k, r in enumerate(chunk):
             n = d[f'r{k}']
             ref = n['defaultBranchRef']
             totals[r['name']] = dict(commits=ref['target']['history']['totalCount'] if ref else 0,
-                                     prs=n['pullRequests']['totalCount'], issues=n['issues']['totalCount'])
+                                     prs=n['pullRequests']['totalCount'], issues=n['issues']['totalCount'],
+                                     releases=n['releases']['totalCount'],
+                                     testflight=any('testflight' in e['name'].lower() for e in ((n['wf'] or {}).get('entries') or [])))
     # 2) コミットの日付(週ごとの段と言語の割合に使う)
     start = (now.astimezone(JST).date() - datetime.timedelta(days=(now.astimezone(JST).weekday() + 1) % 7 + 52 * 7))
     weeks = [dict(start=(start + datetime.timedelta(days=7 * i)).isoformat(), count=0) for i in range(53)]
@@ -308,11 +319,21 @@ def fetch():
                 pageInfo{hasNextPage endCursor} nodes{createdAt state}}}}''', ['repository', 'issues'], l=USER, name=r['name']):
                 if n['createdAt'] < iso(since): break
                 issues[n['state'].lower()] += 1
-    rel = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
-      releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
-        pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=FEATURED)
-           if n['publishedAt'] and not n['isDraft']]
-    releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel]
+    def shown(r):
+        if r['name'] in RELEASE_INCLUDE: return True
+        if r['name'] in RELEASE_EXCLUDE or totals[r['name']]['testflight']: return False
+        return (r['primaryLanguage'] or {}).get('name') != 'Swift'
+    releases = []
+    for r in repos:
+        if not totals[r['name']]['releases'] or not shown(r): continue
+        got = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
+          releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+            pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=r['name'])
+               if n['publishedAt'] and not n['isDraft']]
+        releases += [dict(repo=r['name'], tag=n['tagName'], date=n['publishedAt'][:10], at=n['publishedAt']) for n in got]
+        if got: print(f"releases: {r['name']} {len(got)}")
+    releases.sort(key=lambda x: x['at'], reverse=True)
+    for x in releases: del x['at']
     return dict(generated=iso(now), commits=commits, weeks=weeks, languages=sorted(langs.items(), key=lambda kv: -kv[1]),
                 prs=prs, issues=issues, stars=dict(total=stars_total, featured=featured), repositories=len(repos),
                 releases=dict(total=len(releases), items=releases))
@@ -435,12 +456,12 @@ def stats(d):
 def timeline(d):
     rel = d['releases']
     items = rel['items']
-    o = [head("Releases", f"{FEATURED}, {num(rel['total'])} releases")]
+    o = [head("Releases", f"{num(rel['total'])} releases")]
     y = 86
     this_year = int(d['generated'][:4])
     if not items:
         o.append(txt("No releases yet", SANS, 22, 32, y + 56, DIM))
-        return svg(y + 96, ''.join(o), f"{FEATURED} releases")
+        return svg(y + 96, ''.join(o), "Releases")
     # 月ごとの行に、日ごとのマスを並べる(最初のリリースの月から今月まで。長くなったら直近12か月)
     per_day = {}
     for i in items: per_day[i['date']] = per_day.get(i['date'], 0) + 1
@@ -479,9 +500,9 @@ def timeline(d):
     y += 56
     o.append(txt("Latest", SANS, 22, 32, y + 20, DIM)); y += 40; o.append(rule(y))
     for i in items[:6]:
-        o.append(txt(i['date'], MONO, 21, 32, y + 42, DIM)); o.append(txt(f"{FEATURED} {i['tag']}"[:44], SANS, 23, 250, y + 42, INK))
+        o.append(txt(i['date'], MONO, 21, 32, y + 42, DIM)); o.append(txt(f"{i['repo']} {i['tag']}"[:44], SANS, 23, 250, y + 42, INK))
         y += 64; o.append(rule(y))
-    return svg(y + 28, ''.join(o), f"{FEATURED} releases")
+    return svg(y + 28, ''.join(o), "Releases")
 
 
 # ====================== リンクと末尾 ======================
