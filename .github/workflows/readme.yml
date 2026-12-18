@@ -1,0 +1,51 @@
+name: Profile README images
+
+# README の画像(assets/)を、GitHub の公開データから毎日作り直す。
+# 変化があったときだけコミットする。readme/build.py が途中で止まれば何も変えない(前日の画像が残る)。
+# プルリクエストでは作れるかを確かめるだけで、コミットはしない。
+on:
+  schedule:
+    - cron: "17 18 * * *"   # 毎日 03:17 JST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["readme/**", ".github/workflows/readme.yml"]
+  pull_request:
+    paths: ["readme/**", ".github/workflows/readme.yml"]
+
+concurrency:
+  group: readme-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: python3 -m pip install --user --break-system-packages fonttools uharfbuzz
+
+      - name: Build images
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 readme/build.py --dump "$RUNNER_TEMP/data.json"
+
+      - name: Show the numbers
+        run: cat "$RUNNER_TEMP/data.json"
+
+      - name: Commit if changed
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ -z "$(git status --porcelain -- assets)" ]; then
+            echo "No changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- assets
+          git commit -m "chore: update profile README images"
+          git pull --rebase origin main
+          git push origin HEAD:main

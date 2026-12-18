@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
-"""プロフィールREADMEの画像 assets/profile.svg を作る。
+"""プロフィールREADMEの画像(assets/*.svg)を作る。
+
+- hero.svg     動くロゴと3つの計器。数字なし
+- stats.svg    GitHubの公開データから作る数字の枠(過去12か月)
+- timeline.svg ffmpeg-skill のリリース履歴
+- link-*.svg / footer.svg  リンクと末尾
 
 READMEの画像は外部のフォントを読めないので、文字はすべてアウトライン(パス)にして埋め込む。
-動きはSVGの中のCSSアニメーションだけで付ける。数字や日付は入れていないので、定期的な作り直しは要らない。
+数字の枠は .github/workflows/readme.yml が毎日作り直す。手で更新する所はない。
+
+載せるリポは ffmpeg-skill だけ。ほかのリポの名前は、画像にも代替テキストにも出さない。
 
 使い方:
     pip install fonttools uharfbuzz
-    GEIST_DIR=<Geist-Regular.ttf / Geist-Bold.ttf / GeistMono-Regular.ttf のあるフォルダ> python3 readme/build.py
+    GITHUB_TOKEN=... python3 readme/build.py           # GitHubから取って作る
+    python3 readme/build.py --data readme/sample.json  # 手元の見本データで作る(確認用)
+    python3 readme/build.py --dump data.json           # 取ったデータを書き出す
 
 ロゴ文字(Good Times)はフォントを配らず、単語の形だけを readme/goodtimes.json に入れてある。
+本文の書体 Geist は SIL Open Font License(readme/fonts/OFL.txt)。
 """
-import json, math, os, pathlib, random, re
+import datetime, json, math, os, pathlib, random, re, sys, urllib.request
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -18,8 +28,12 @@ from fontTools.pens.transformPen import TransformPen
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GT = json.loads((ROOT / 'readme' / 'goodtimes.json').read_text(encoding='utf-8'))
-FONT_DIR = pathlib.Path(os.environ.get('GEIST_DIR', pathlib.Path.home() / '.fonts'))
+FONT_DIR = ROOT / 'readme' / 'fonts'
+USER = 'kajisho5'
+FEATURED = 'ffmpeg-skill'   # 名前を出してよい唯一のリポ
 W, H = 840, 800
+SANS, BOLD, MONO = 'Geist-Regular.ttf', 'Geist-Bold.ttf', 'GeistMono-Regular.ttf'
+G2, G3 = "#6b7079", "#454a52"   # 2番目・3番目の区分の灰色
 BG, INK, DIM, LINE, GLOW = "#14161a", "#f2f0ea", "#8d929b", "#2a2e35", "#f5c542"
 GREEN, AMBER, RED = "#39d98a", "#f5c542", "#ff5a4f"
 BARS = ["#c8c8c8", "#c8c800", "#00c8c8", "#00c800", "#c800c8", "#c80000", "#0000c8"]
@@ -33,7 +47,7 @@ def outline(s, font_file, size, x, y, fill, anchor="start"):
     if font_file not in _fonts:
         path = FONT_DIR / font_file
         if not path.exists():
-            raise SystemExit(f"フォントがありません: {path}（GEIST_DIR で場所を指定してください）")
+            raise SystemExit(f"フォントがありません: {path}")
         _fonts[font_file] = (TTFont(path), hb.Font(hb.Face(path.read_bytes())))
     tt, hbf = _fonts[font_file]
     buf = hb.Buffer(); buf.add_str(s); buf.guess_segment_properties(); hb.shape(hbf, buf)
@@ -96,7 +110,7 @@ def meter_keyframes(name, seed):
     return f"@keyframes {name}{{{''.join(out)}}}"
 
 
-def build():
+def hero():
     o = [f'<rect width="{W}" height="{H}" fill="{BG}"/>']
     # --- ロゴ: 7つの点の輪 + SEVENTHWELL ---
     wx0 = 32 + 104
@@ -200,8 +214,268 @@ def build():
             f'<title>{title}</title><style>{css}</style>{"".join(o)}</svg>\n')
 
 
+# ====================== GitHubのデータ ======================
+def graphql(query, **variables):
+    token = os.environ.get('GITHUB_TOKEN')
+    if not token:
+        raise SystemExit("GITHUB_TOKEN がありません(手元で確かめるときは --data readme/sample.json)")
+    req = urllib.request.Request('https://api.github.com/graphql',
+                                 data=json.dumps(dict(query=query, variables=variables)).encode(),
+                                 headers={'Authorization': f'bearer {token}', 'User-Agent': f'{USER}-profile-readme'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        res = json.loads(r.read())
+    if res.get('errors') or not res.get('data'):
+        raise SystemExit(f"GitHubの応答がエラーです: {json.dumps(res.get('errors'), ensure_ascii=False)[:600]}")
+    return res['data']
+
+
+def fetch():
+    """公開データだけを取る。戻り値にはリポの名前を入れない(FEATURED を除く)。"""
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    since = now - datetime.timedelta(days=365)
+    iso = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
+    d = graphql('''query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){
+      contributionsCollection(from:$from,to:$to){
+        totalCommitContributions
+        contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}
+        commitContributionsByRepository(maxRepositories:100){contributions{totalCount} repository{owner{login} primaryLanguage{name}}}
+      }}}''', login=USER, **{'from': iso(since), 'to': iso(now)})['user']['contributionsCollection']
+    weeks = [dict(start=w['contributionDays'][0]['date'], count=sum(x['contributionCount'] for x in w['contributionDays']))
+             for w in d['contributionCalendar']['weeks']]
+    own = other = 0
+    langs = {}
+    for n in d['commitContributionsByRepository']:
+        c = n['contributions']['totalCount']
+        if n['repository']['owner']['login'].lower() == USER.lower(): own += c
+        else: other += c
+        lang = (n['repository']['primaryLanguage'] or {}).get('name')
+        if lang: langs[lang] = langs.get(lang, 0) + c
+    day = since.strftime('%Y-%m-%d')
+    q = lambda kind, state: f'author:{USER} is:{kind} is:public created:>={day} {state}'
+    s = graphql('''query($a:String!,$b:String!,$c:String!,$d:String!,$e:String!){
+      a:search(query:$a,type:ISSUE){issueCount} b:search(query:$b,type:ISSUE){issueCount} c:search(query:$c,type:ISSUE){issueCount}
+      d:search(query:$d,type:ISSUE){issueCount} e:search(query:$e,type:ISSUE){issueCount}}''',
+                a=q('pr', 'is:merged'), b=q('pr', 'is:open'), c=q('pr', 'is:closed is:unmerged'), d=q('issue', 'is:closed'), e=q('issue', 'is:open'))
+    stars_total = featured = repos = 0
+    cursor = None
+    while True:
+        r = graphql('''query($login:String!,$cursor:String){user(login:$login){
+          repositories(ownerAffiliations:OWNER,isFork:false,privacy:PUBLIC,first:100,after:$cursor){
+            totalCount pageInfo{hasNextPage endCursor} nodes{name stargazerCount}}}}''', login=USER, cursor=cursor)['user']['repositories']
+        repos = r['totalCount']
+        for n in r['nodes']:
+            stars_total += n['stargazerCount']
+            if n['name'] == FEATURED: featured = n['stargazerCount']
+        if not r['pageInfo']['hasNextPage']: break
+        cursor = r['pageInfo']['endCursor']
+    rel = graphql('''query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+      releases(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{tagName publishedAt isDraft isPrerelease}}}}''',
+                  owner=USER, name=FEATURED)['repository']['releases']
+    releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel['nodes'] if n['publishedAt'] and not n['isDraft']]
+    return dict(generated=iso(now), contributions=d['contributionCalendar']['totalContributions'], weeks=weeks,
+                languages=sorted(langs.items(), key=lambda kv: -kv[1]),
+                commits=dict(total=d['totalCommitContributions'], own=own, other=other),
+                prs=dict(merged=s['a']['issueCount'], open=s['b']['issueCount'], closed=s['c']['issueCount']),
+                issues=dict(closed=s['d']['issueCount'], open=s['e']['issueCount']),
+                stars=dict(total=stars_total, featured=featured), repositories=repos,
+                releases=dict(total=rel['totalCount'], items=releases))
+
+
+# ====================== 部品 ======================
+def svg(h, body, title, css=''):
+    style = f'<style>{css}@media (prefers-reduced-motion:reduce){{*{{animation:none!important}}}}</style>' if css else ''
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{h}" viewBox="0 0 {W} {h}" role="img" aria-label="{title}">'
+            f'<title>{title}</title>{style}<rect width="{W}" height="{h}" fill="{BG}"/>{body}</svg>\n')
+
+
+def txt(s, font, size, x, y, fill, anchor="start"):
+    return outline(s, font, size, x, y, fill, anchor)[0]
+
+
+def rule(y): return f'<path d="M32 {y} H{W-32}" stroke="{LINE}" stroke-width="1.5"/>'
+def num(n): return f'{n:,}'
+
+
+def head(title, right, y=0):
+    return txt(title, BOLD, 34, 32, y + 60, INK) + (txt(right, SANS, 21, W - 32, y + 60, DIM, "end") if right else '') + rule(y + 86)
+
+
+def split_bar(y, parts):
+    """区分つきの横棒。parts は (値, 色)。合計が0なら地の色の棒だけ。"""
+    total = sum(v for v, _ in parts)
+    full = W - 64
+    if not total:
+        return f'<rect x="32" y="{y}" width="{full}" height="10" fill="{LINE}"/>'
+    out, x = [], 32.0
+    live = [(v, c) for v, c in parts if v]
+    for i, (v, c) in enumerate(live):
+        w = full * v / total
+        out.append(f'<rect x="{x:.1f}" y="{y}" width="{max(w - (3 if i < len(live) - 1 else 0), 1.5):.1f}" height="10" fill="{c}"/>')
+        x += w
+    return ''.join(out)
+
+
+def legend(y, items, x=32):
+    """■ 名前 値 を横に並べる。右端を越えたら折り返す。戻り値は (断片, 使った高さ)。"""
+    out, cx, line = [], x, 0
+    for name, val, col in items:
+        f1, w1, _ = outline(name, SANS, 21, 0, 0, DIM)
+        f2, w2, _ = outline(val, MONO, 21, 0, 0, INK)
+        need = 24 + w1 + 10 + w2
+        if cx + need > W - 32 and cx > x:
+            cx, line = x, line + 1
+        yy = y + line * 36
+        out.append(f'<rect x="{cx:.1f}" y="{yy - 14}" width="13" height="13" fill="{col}"/>')
+        out.append(txt(name, SANS, 21, cx + 24, yy, DIM)); out.append(txt(val, MONO, 21, cx + 24 + w1 + 10, yy, INK))
+        cx += need + 36
+    return ''.join(out), (line + 1) * 36
+
+
+# ====================== 数字の枠 ======================
+def stats(d):
+    o = [head("GitHub", f"@{USER}")]
+    y = 86
+    # 過去12か月の活動: 週ごとの段(メーターと同じ緑・黄・赤)
+    o.append(txt("Contributions in the last year", SANS, 22, 32, y + 46, INK))
+    o.append(txt(num(d['contributions']), MONO, 24, W - 32, y + 46, INK, "end"))
+    weeks = d['weeks'][-53:]
+    peak = max([w['count'] for w in weeks] + [1])
+    bw, base, segs = (W - 64) / len(weeks), y + 180, 12
+    cells = []
+    for i, w in enumerate(weeks):
+        lit = 0 if not w['count'] else max(1, round(w['count'] / peak * segs))
+        x = 32 + i * bw
+        cells.append(f'<rect x="{x+1.5:.1f}" y="{base-6}" width="{bw-3:.1f}" height="6" fill="{LINE}"/>' if not lit else
+                     ''.join(f'<rect x="{x+1.5:.1f}" y="{base-(k+1)*9+3}" width="{bw-3:.1f}" height="6" fill="{GREEN if k < 8 else AMBER if k < 11 else RED}"/>' for k in range(lit)))
+    o.append(f'<clipPath id="sw"><rect class="sweep" x="32" y="{y+60}" width="{W-64}" height="130"/></clipPath><g clip-path="url(#sw)">{"".join(cells)}</g>')
+    last = None
+    for i, w in enumerate(weeks):   # 月の数字は、その月が始まる週の位置に置く
+        m = int(w['start'][5:7])
+        if m != last and (i == 0 or int(w['start'][8:10]) <= 7):
+            nxt = next((j for j in range(i + 1, len(weeks)) if int(weeks[j]['start'][5:7]) != m), len(weeks))
+            if nxt - i >= 3:   # 端の半端な月は、次の月の数字と重なるので出さない
+                o.append(txt(str(m), MONO, 19, 32 + i * bw, base + 32, DIM))
+        last = m
+    y = base + 56; o.append(rule(y))
+    # よく使う言語
+    o.append(txt("Top languages by commit", SANS, 22, 32, y + 46, INK))
+    langs = d['languages'][:5]
+    lt = sum(v for _, v in d['languages'])
+    cols = [GREEN, "#00c8c8", AMBER, "#c800c8", DIM]
+    o.append(split_bar(y + 68, [(v, cols[i]) for i, (_, v) in enumerate(langs)]))
+    if langs:
+        half = (len(langs) + 1) // 2
+        for i, (name, v) in enumerate(langs):
+            cx, cy = (32 if i < half else W / 2 + 12), y + 122 + (i if i < half else i - half) * 40
+            o.append(f'<rect x="{cx}" y="{cy-14}" width="13" height="13" fill="{cols[i]}"/>')
+            o.append(txt(name, SANS, 22, cx + 26, cy, INK))
+            o.append(txt(f"{v/lt*100:.1f}%", MONO, 22, (W / 2 - 12 if i < half else W - 32), cy, DIM, "end"))
+        y += 122 + (half - 1) * 40 + 30
+    else:
+        o.append(txt("No public commits in this period", SANS, 21, 32, y + 122, DIM)); y += 152
+    o.append(rule(y))
+    # 件数
+    o.append(txt("Stats", SANS, 22, 32, y + 46, DIM)); y += 62
+    c, p, s_, st = d['commits'], d['prs'], d['issues'], d['stars']
+    rows = [("Commits", c['total'], [("Own repos", c['own'], GREEN), ("Other repos", c['other'], G2)]),
+            ("Pull requests", sum(p.values()), [("Merged", p['merged'], GREEN), ("Open", p['open'], G2), ("Closed", p['closed'], G3)]),
+            ("Issues", sum(s_.values()), [("Closed", s_['closed'], GREEN), ("Open", s_['open'], G2)]),
+            ("Stars", st['total'], [(FEATURED, st['featured'], GREEN), ("Others", st['total'] - st['featured'], G2)]),
+            ("Repositories", d['repositories'], None)]
+    for i, (name, total, parts) in enumerate(rows):
+        if i: o.append(rule(y))
+        o.append(txt(name, SANS, 22, 32, y + 50, INK)); o.append(txt(num(total), MONO, 34, W - 32, y + 54, INK, "end"))
+        if parts is None:
+            y += 84; continue
+        o.append(split_bar(y + 76, [(v, col) for _, v, col in parts]))
+        frag, h = legend(y + 122, [(n, num(v), col) for n, v, col in parts]); o.append(frag)
+        y += 122 + h - 4
+    css = (f".sweep{{transform-origin:32px 0;animation:sweep 12s cubic-bezier(.6,0,.2,1) infinite}}"
+           f"@keyframes sweep{{0%{{transform:scaleX(0)}}14%,100%{{transform:scaleX(1)}}}}")
+    return svg(y + 16, ''.join(o), "GitHub activity in the last year", css)
+
+
+# ====================== リリースの履歴 ======================
+def timeline(d):
+    rel = d['releases']
+    items = rel['items']
+    o = [head("Releases", f"{FEATURED}, {num(rel['total'])} releases")]
+    y = 86
+    this_year = int(d['generated'][:4])
+    if not items:
+        o.append(txt("No releases yet", SANS, 22, 32, y + 56, DIM))
+        return svg(y + 96, ''.join(o), f"{FEATURED} releases")
+    years = list(range(this_year, min(int(i['date'][:4]) for i in items) - 1, -1))[:5]
+    grid = {(int(i['date'][:4]), int(i['date'][5:7])): 0 for i in items}
+    for i in items: grid[(int(i['date'][:4]), int(i['date'][5:7]))] += 1
+    peak = max(grid.values())
+    x0, cw = 138, 47
+    for m in range(12):
+        w = outline(str(m + 1), MONO, 19, 0, 0, DIM)[1]
+        o.append(txt(str(m + 1), MONO, 19, x0 + m * cw + (cw - 6 - w) / 2, y + 56, DIM))
+    shades = [LINE, "#1f6b4c", "#2aa06b", GREEN]
+    for r, yr in enumerate(years):
+        yy = y + 78 + r * 46
+        o.append(txt(str(yr), MONO, 21, 32, yy + 27, INK))
+        for m in range(12):
+            n = grid.get((yr, m + 1), 0)
+            lvl = 0 if not n else 1 + min(2, int((n - 1) / max(peak - 1, 1) * 2.999))
+            o.append(f'<rect x="{x0 + m*cw}" y="{yy}" width="{cw-6}" height="36" fill="{shades[lvl]}"/>')
+        o.append(txt(num(sum(v for (a, _), v in grid.items() if a == yr)), MONO, 21, W - 32, yy + 27, INK, "end"))
+    y += 78 + len(years) * 46 + 14
+    lx = W - 32
+    for label, col in (("More", None), (None, shades[3]), (None, shades[2]), (None, shades[1]), (None, shades[0]), ("Less", None)):
+        if label:
+            f, w, _ = outline(label, SANS, 19, 0, 0, DIM); lx -= w; o.append(txt(label, SANS, 19, lx, y + 20, DIM)); lx -= 10
+        else:
+            lx -= 18; o.append(f'<rect x="{lx}" y="{y+5}" width="18" height="18" fill="{col}"/>'); lx -= 6
+    y += 56
+    o.append(txt("Latest", SANS, 22, 32, y + 20, DIM)); y += 40; o.append(rule(y))
+    for i in items[:6]:
+        o.append(txt(i['date'], MONO, 21, 32, y + 42, DIM)); o.append(txt(f"{FEATURED} {i['tag']}"[:44], SANS, 23, 250, y + 42, INK))
+        y += 64; o.append(rule(y))
+    return svg(y + 28, ''.join(o), f"{FEATURED} releases")
+
+
+# ====================== リンクと末尾 ======================
+def link(label):
+    w, h = 272, 84
+    f, tw, _ = outline(label, SANS, 22, 24, 52, INK)
+    ax, ay, s = w - 24 - 14, 50, 14
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{label}"><title>{label}</title>'
+            f'<rect width="{w}" height="{h}" fill="{BG}"/><rect x=".75" y=".75" width="{w-1.5}" height="{h-1.5}" fill="none" stroke="{LINE}" stroke-width="1.5"/>{f}'
+            f'<path d="M{ax} {ay} L{ax+s} {ay-s} M{ax+2} {ay-s} H{ax+s} V{ay-2}" stroke="{DIM}" stroke-width="2.2" fill="none" stroke-linecap="square"/></svg>\n')
+
+
+def footer():
+    g = GT['SEVENTHWELL']
+    o = []
+    for i, (x, y) in enumerate(ring_pts(32 + 18, 62, 15)):
+        o.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.2" fill="none" stroke="{INK}" stroke-width=".9"/>' if i == 6 else f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.7" fill="{INK}"/>')
+    o.append(gt_path(g['d'], g['x'], 32 + 50, 50, 24, 'SEVENTHWELL', INK))
+    o.append(rule(108))
+    o.append(txt("© SEVENTHWELL", SANS, 20, 32, 152, DIM)); o.append(txt("seventh-well.com", SANS, 20, W - 32, 152, DIM, "end"))
+    return svg(188, ''.join(o), "SEVENTHWELL")
+
+
+LINKS = [("seventh-well.com", "link-web"), ("X", "link-x"), ("LinkedIn", "link-linkedin")]
+
+
+def main(argv):
+    if '--data' in argv:
+        data = json.loads(pathlib.Path(argv[argv.index('--data') + 1]).read_text(encoding='utf-8'))
+    else:
+        data = fetch()
+    if '--dump' in argv:
+        pathlib.Path(argv[argv.index('--dump') + 1]).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
+    out = ROOT / 'assets'
+    out.mkdir(exist_ok=True)
+    files = {'hero.svg': hero(), 'stats.svg': stats(data), 'timeline.svg': timeline(data), 'footer.svg': footer()}
+    files.update({f'{name}.svg': link(label) for label, name in LINKS})
+    for name, body in files.items():   # 全部作れてから書く(途中で止まったら前日の画像を残す)
+        (out / name).write_text(body, encoding='utf-8')
+        print(f"assets/{name}: {len(body):,} bytes")
+
+
 if __name__ == '__main__':
-    out = ROOT / 'assets' / 'profile.svg'
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(build(), encoding='utf-8')
-    print(f"{out.relative_to(ROOT)}: {out.stat().st_size:,} bytes")
+    main(sys.argv[1:])
