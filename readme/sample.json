@@ -1,6 +1,5 @@
 {
  "generated": "2026-12-18T00:00:00Z",
- "contributions": 1287,
  "weeks": [
   {
    "start": "2025-12-21",
@@ -241,11 +240,7 @@
    9
   ]
  ],
- "commits": {
-  "total": 1000,
-  "own": 940,
-  "other": 60
- },
+ "commits": 1287,
  "prs": {
   "merged": 40,
   "open": 3,

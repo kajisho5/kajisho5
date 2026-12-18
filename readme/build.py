@@ -2,7 +2,7 @@
 """プロフィールREADMEの画像(assets/*.svg)を作る。
 
 - hero.svg     動くロゴと3つの計器。数字なし
-- stats.svg    GitHubの公開データから作る数字の枠(過去12か月)
+- stats.svg    公開リポから数えた数字の枠(過去12か月のコミット・言語・PR・Issue、スター、リポ数)
 - timeline.svg ffmpeg-skill のリリース履歴
 - link-*.svg / footer.svg  リンクと末尾
 
@@ -229,55 +229,91 @@ def graphql(query, **variables):
     return res['data']
 
 
+JST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def pages(query, path, **variables):
+    """GraphQLの一覧を最後までたどり、nodes を順に返す。path は一覧までのキーの並び。"""
+    cursor = None
+    while True:
+        d = graphql(query, cursor=cursor, **variables)
+        for k in path: d = d[k]
+        yield from d['nodes']
+        if not d['pageInfo']['hasNextPage']: return
+        cursor = d['pageInfo']['endCursor']
+
+
 def fetch():
-    """公開データだけを取る。戻り値にはリポの名前を入れない(FEATURED を除く)。"""
+    """公開リポだけから数える。戻り値にはリポの名前を入れない(FEATURED を除く)。
+
+    プロフィールの活動を非公開にしていると、GitHubの「活動の合計」と作者での検索は0件になる。
+    そのため合計には頼らず、公開リポのコミット・PR・Issueを1件ずつ数える。
+    """
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     since = now - datetime.timedelta(days=365)
     iso = lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ')
-    d = graphql('''query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){
-      contributionsCollection(from:$from,to:$to){
-        totalCommitContributions
-        contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}
-        commitContributionsByRepository(maxRepositories:100){contributions{totalCount} repository{owner{login} primaryLanguage{name}}}
-      }}}''', login=USER, **{'from': iso(since), 'to': iso(now)})['user']['contributionsCollection']
-    weeks = [dict(start=w['contributionDays'][0]['date'], count=sum(x['contributionCount'] for x in w['contributionDays']))
-             for w in d['contributionCalendar']['weeks']]
-    own = other = 0
-    langs = {}
-    for n in d['commitContributionsByRepository']:
-        c = n['contributions']['totalCount']
-        if n['repository']['owner']['login'].lower() == USER.lower(): own += c
-        else: other += c
-        lang = (n['repository']['primaryLanguage'] or {}).get('name')
-        if lang: langs[lang] = langs.get(lang, 0) + c
-    day = since.strftime('%Y-%m-%d')
-    q = lambda kind, state: f'author:{USER} is:{kind} is:public created:>={day} {state}'
-    s = graphql('''query($a:String!,$b:String!,$c:String!,$d:String!,$e:String!){
-      a:search(query:$a,type:ISSUE){issueCount} b:search(query:$b,type:ISSUE){issueCount} c:search(query:$c,type:ISSUE){issueCount}
-      d:search(query:$d,type:ISSUE){issueCount} e:search(query:$e,type:ISSUE){issueCount}}''',
-                a=q('pr', 'is:merged'), b=q('pr', 'is:open'), c=q('pr', 'is:closed is:unmerged'), d=q('issue', 'is:closed'), e=q('issue', 'is:open'))
-    stars_total = featured = repos = 0
-    cursor = None
-    while True:
-        r = graphql('''query($login:String!,$cursor:String){user(login:$login){
-          repositories(ownerAffiliations:OWNER,isFork:false,privacy:PUBLIC,first:100,after:$cursor){
-            totalCount pageInfo{hasNextPage endCursor} nodes{name stargazerCount}}}}''', login=USER, cursor=cursor)['user']['repositories']
-        repos = r['totalCount']
-        for n in r['nodes']:
-            stars_total += n['stargazerCount']
-            if n['name'] == FEATURED: featured = n['stargazerCount']
-        if not r['pageInfo']['hasNextPage']: break
-        cursor = r['pageInfo']['endCursor']
+    uid = graphql('query($l:String!){user(login:$l){id}}', l=USER)['user']['id']
+    repos = list(pages('''query($l:String!,$cursor:String){user(login:$l){
+      repositories(ownerAffiliations:OWNER,isFork:false,privacy:PUBLIC,first:100,after:$cursor){
+        pageInfo{hasNextPage endCursor} nodes{name stargazerCount primaryLanguage{name}}}}}''', ['user', 'repositories'], l=USER))
+    stars_total = sum(r['stargazerCount'] for r in repos)
+    featured = next((r['stargazerCount'] for r in repos if r['name'] == FEATURED), None)
+    if featured is None:
+        raise SystemExit(f"{FEATURED} が公開リポの一覧にありません")
+    # 1) リポごとの件数をまとめて取る(中身をたどるのは、0件でないリポだけ)
+    totals = {}
+    for i in range(0, len(repos), 30):
+        chunk = repos[i:i + 30]
+        parts = ''.join(f'''r{k}:repository(owner:$l,name:{json.dumps(r["name"])}){{
+          defaultBranchRef{{target{{... on Commit{{history(since:$since,author:{{id:$id}}){{totalCount}}}}}}}}
+          pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}}}}''' for k, r in enumerate(chunk))
+        d = graphql(f'query($l:String!,$since:GitTimestamp!,$id:ID!){{{parts}}}', l=USER, since=iso(since), id=uid)
+        for k, r in enumerate(chunk):
+            n = d[f'r{k}']
+            ref = n['defaultBranchRef']
+            totals[r['name']] = dict(commits=ref['target']['history']['totalCount'] if ref else 0,
+                                     prs=n['pullRequests']['totalCount'], issues=n['issues']['totalCount'])
+    # 2) コミットの日付(週ごとの段と言語の割合に使う)
+    start = (now.astimezone(JST).date() - datetime.timedelta(days=(now.astimezone(JST).weekday() + 1) % 7 + 52 * 7))
+    weeks = [dict(start=(start + datetime.timedelta(days=7 * i)).isoformat(), count=0) for i in range(53)]
+    langs, commits = {}, 0
+    for r in repos:
+        n = totals[r['name']]['commits']
+        if not n: continue
+        got = 0
+        for c in pages('''query($l:String!,$name:String!,$since:GitTimestamp!,$id:ID!,$cursor:String){repository(owner:$l,name:$name){
+          defaultBranchRef{target{... on Commit{history(since:$since,author:{id:$id},first:100,after:$cursor){
+            pageInfo{hasNextPage endCursor} nodes{committedDate}}}}}}}''',
+                       ['repository', 'defaultBranchRef', 'target', 'history'], l=USER, name=r['name'], since=iso(since), id=uid):
+            got += 1
+            day = datetime.datetime.fromisoformat(c['committedDate'].replace('Z', '+00:00')).astimezone(JST).date()
+            idx = (day - start).days // 7
+            if 0 <= idx < 53: weeks[idx]['count'] += 1
+        commits += got
+        lang = (r['primaryLanguage'] or {}).get('name')
+        if lang: langs[lang] = langs.get(lang, 0) + got
+    # 3) 自分が作ったPRとIssue(過去12か月)
+    prs = dict(merged=0, open=0, closed=0)
+    issues = dict(closed=0, open=0)
+    for r in repos:
+        if totals[r['name']]['prs']:
+            for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
+              pullRequests(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+                pageInfo{hasNextPage endCursor} nodes{createdAt state author{login}}}}}''', ['repository', 'pullRequests'], l=USER, name=r['name']):
+                if n['createdAt'] < iso(since): break   # 新しい順なので、ここから先は期間外
+                if (n['author'] or {}).get('login', '').lower() == USER.lower(): prs[n['state'].lower()] += 1
+        if totals[r['name']]['issues']:
+            for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
+              issues(first:100,after:$cursor,filterBy:{createdBy:$l},orderBy:{field:CREATED_AT,direction:DESC}){
+                pageInfo{hasNextPage endCursor} nodes{createdAt state}}}}''', ['repository', 'issues'], l=USER, name=r['name']):
+                if n['createdAt'] < iso(since): break
+                issues[n['state'].lower()] += 1
     rel = graphql('''query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
-      releases(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{tagName publishedAt isDraft isPrerelease}}}}''',
+      releases(first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{tagName publishedAt isDraft}}}}''',
                   owner=USER, name=FEATURED)['repository']['releases']
     releases = [dict(tag=n['tagName'], date=n['publishedAt'][:10]) for n in rel['nodes'] if n['publishedAt'] and not n['isDraft']]
-    return dict(generated=iso(now), contributions=d['contributionCalendar']['totalContributions'], weeks=weeks,
-                languages=sorted(langs.items(), key=lambda kv: -kv[1]),
-                commits=dict(total=d['totalCommitContributions'], own=own, other=other),
-                prs=dict(merged=s['a']['issueCount'], open=s['b']['issueCount'], closed=s['c']['issueCount']),
-                issues=dict(closed=s['d']['issueCount'], open=s['e']['issueCount']),
-                stars=dict(total=stars_total, featured=featured), repositories=repos,
+    return dict(generated=iso(now), commits=commits, weeks=weeks, languages=sorted(langs.items(), key=lambda kv: -kv[1]),
+                prs=prs, issues=issues, stars=dict(total=stars_total, featured=featured), repositories=len(repos),
                 releases=dict(total=rel['totalCount'], items=releases))
 
 
@@ -336,8 +372,8 @@ def stats(d):
     o = [head("GitHub", f"@{USER}")]
     y = 86
     # 過去12か月の活動: 週ごとの段(メーターと同じ緑・黄・赤)
-    o.append(txt("Contributions in the last year", SANS, 22, 32, y + 46, INK))
-    o.append(txt(num(d['contributions']), MONO, 24, W - 32, y + 46, INK, "end"))
+    o.append(txt("Commits in the last year", SANS, 22, 32, y + 46, INK))
+    o.append(txt(num(d['commits']), MONO, 24, W - 32, y + 46, INK, "end"))
     weeks = d['weeks'][-53:]
     peak = max([w['count'] for w in weeks] + [1])
     bw, base, segs = (W - 64) / len(weeks), y + 180, 12
@@ -375,10 +411,9 @@ def stats(d):
         o.append(txt("No public commits in this period", SANS, 21, 32, y + 122, DIM)); y += 152
     o.append(rule(y))
     # 件数
-    o.append(txt("Stats", SANS, 22, 32, y + 46, DIM)); y += 62
-    c, p, s_, st = d['commits'], d['prs'], d['issues'], d['stars']
-    rows = [("Commits", c['total'], [("Own repos", c['own'], GREEN), ("Other repos", c['other'], G2)]),
-            ("Pull requests", sum(p.values()), [("Merged", p['merged'], GREEN), ("Open", p['open'], G2), ("Closed", p['closed'], G3)]),
+    o.append(txt("Stats, public repositories", SANS, 22, 32, y + 46, DIM)); y += 62
+    p, s_, st = d['prs'], d['issues'], d['stars']
+    rows = [("Pull requests", sum(p.values()), [("Merged", p['merged'], GREEN), ("Open", p['open'], G2), ("Closed", p['closed'], G3)]),
             ("Issues", sum(s_.values()), [("Closed", s_['closed'], GREEN), ("Open", s_['open'], G2)]),
             ("Stars", st['total'], [(FEATURED, st['featured'], GREEN), ("Others", st['total'] - st['featured'], G2)]),
             ("Repositories", d['repositories'], None)]
@@ -392,7 +427,7 @@ def stats(d):
         y += 122 + h - 4
     css = (f".sweep{{transform-origin:32px 0;animation:sweep 12s cubic-bezier(.6,0,.2,1) infinite}}"
            f"@keyframes sweep{{0%{{transform:scaleX(0)}}14%,100%{{transform:scaleX(1)}}}}")
-    return svg(y + 16, ''.join(o), "GitHub activity in the last year", css)
+    return svg(y + 16, ''.join(o), "GitHub activity in public repositories, last year", css)
 
 
 # ====================== リリースの履歴 ======================
