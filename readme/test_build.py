@@ -1,5 +1,5 @@
 """readme/build.py のテスト。使い方: python3 -m unittest discover -s readme"""
-import io, json, os, pathlib, sys, unittest, urllib.error
+import contextlib, io, json, os, pathlib, sys, unittest, urllib.error
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -21,7 +21,8 @@ class Retry(unittest.TestCase):
 
     def call(self, replies):
         with mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'dummy'}), \
-             mock.patch('urllib.request.urlopen', side_effect=replies) as opened, mock.patch('time.sleep') as slept:
+             mock.patch('urllib.request.urlopen', side_effect=replies) as opened, mock.patch('time.sleep') as slept, \
+             contextlib.redirect_stdout(io.StringIO()):
             try:
                 return build.graphql('{x}'), opened.call_count, slept.call_count
             except urllib.error.HTTPError as e:

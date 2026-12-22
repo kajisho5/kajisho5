@@ -346,7 +346,7 @@ def fetch():
         got = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
           releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
             pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=r['name'])
-               if n['publishedAt'] and not n['isDraft']]
+               if n['publishedAt'] and not n['isDraft'] and not n['tagName'].startswith('untagged-')]   # タグの無いリリースは名前を出せない
         releases += [dict(repo=r['name'], tag=n['tagName'], date=jst_date(n['publishedAt']), at=n['publishedAt']) for n in got]
         if got: print(f"releases: {r['name']} {len(got)}")
     releases.sort(key=lambda x: x['at'], reverse=True)
