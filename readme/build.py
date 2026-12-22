@@ -21,7 +21,7 @@ READMEの画像は外部のフォントを読めないので、文字はすべ�
 ロゴ文字(Good Times)はフォントを配らず、単語の形だけを readme/goodtimes.json に入れてある。
 本文の書体 Geist は SIL Open Font License(readme/fonts/OFL.txt)。
 """
-import datetime, json, math, os, pathlib, random, re, sys, urllib.request
+import datetime, json, math, os, pathlib, random, re, sys, time, urllib.error, urllib.request
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
@@ -230,14 +230,31 @@ def graphql(query, **variables):
     req = urllib.request.Request('https://api.github.com/graphql',
                                  data=json.dumps(dict(query=query, variables=variables)).encode(),
                                  headers={'Authorization': f'bearer {token}', 'User-Agent': f'{USER}-profile-readme'})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        res = json.loads(r.read())
+    # GitHubは、混んでいるときや重い問い合わせに 502 などを返すことがある。時間を置いてやり直す。
+    # 全部だめなら例外のまま止める(画像は前日のものが残り、実行は失敗として記録される)。
+    for wait in (*RETRY_WAITS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                res = json.loads(r.read())
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            code = getattr(e, 'code', None)
+            if wait is None or (code is not None and code not in RETRY_CODES): raise
+            print(f"GitHubの一時的なエラー({code or e})。{wait}秒後にやり直します", flush=True)
+            time.sleep(wait)
     if res.get('errors') or not res.get('data'):
         raise SystemExit(f"GitHubの応答がエラーです: {json.dumps(res.get('errors'), ensure_ascii=False)[:600]}")
     return res['data']
 
 
+RETRY_CODES = {429, 500, 502, 503, 504}
+RETRY_WAITS = (5, 15, 45, 90)   # やり直すまでの秒数
 JST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def jst_date(iso):
+    """GitHubの時刻(世界標準時)を、日本時間の日付にする。"""
+    return datetime.datetime.fromisoformat(iso.replace('Z', '+00:00')).astimezone(JST).date().isoformat()
 
 
 def pages(query, path, **variables):
@@ -270,8 +287,8 @@ def fetch():
         raise SystemExit(f"{FEATURED} が公開リポの一覧にありません")
     # 1) リポごとの件数をまとめて取る(中身をたどるのは、0件でないリポだけ)
     totals = {}
-    for i in range(0, len(repos), 30):
-        chunk = repos[i:i + 30]
+    for i in range(0, len(repos), 10):   # まとめすぎると、GitHub側の制限時間を超えて 502 になる
+        chunk = repos[i:i + 10]
         parts = ''.join(f'''r{k}:repository(owner:$l,name:{json.dumps(r["name"])}){{
           defaultBranchRef{{target{{... on Commit{{history(since:$since,author:{{id:$id}}){{totalCount}}}}}}}}
           pullRequests{{totalCount}} issues(filterBy:{{createdBy:$l}}){{totalCount}} releases{{totalCount}}
@@ -329,8 +346,8 @@ def fetch():
         got = [n for n in pages('''query($l:String!,$name:String!,$cursor:String){repository(owner:$l,name:$name){
           releases(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
             pageInfo{hasNextPage endCursor} nodes{tagName publishedAt isDraft}}}}''', ['repository', 'releases'], l=USER, name=r['name'])
-               if n['publishedAt'] and not n['isDraft']]
-        releases += [dict(repo=r['name'], tag=n['tagName'], date=n['publishedAt'][:10], at=n['publishedAt']) for n in got]
+               if n['publishedAt'] and not n['isDraft'] and not n['tagName'].startswith('untagged-')]   # タグの無いリリースは名前を出せない
+        releases += [dict(repo=r['name'], tag=n['tagName'], date=jst_date(n['publishedAt']), at=n['publishedAt']) for n in got]
         if got: print(f"releases: {r['name']} {len(got)}")
     releases.sort(key=lambda x: x['at'], reverse=True)
     for x in releases: del x['at']
@@ -464,7 +481,8 @@ def timeline(d):
     items = rel['items']
     o = [head("Releases", f"{num(rel['total'])} releases")]
     y = 86
-    this_year = int(d['generated'][:4])
+    today = jst_date(d['generated'])
+    this_year = int(today[:4])
     if not items:
         o.append(txt("No releases yet", SANS, 22, 32, y + 56, DIM))
         return svg(y + 96, ''.join(o), "Releases")
@@ -473,7 +491,7 @@ def timeline(d):
     for i in items: per_day[i['date']] = per_day.get(i['date'], 0) + 1
     peak = max(per_day.values())
     first = min(i['date'] for i in items)
-    months, (yy_, mm_) = [], (this_year, int(d['generated'][5:7]))
+    months, (yy_, mm_) = [], (this_year, int(today[5:7]))
     while (yy_, mm_) >= (int(first[:4]), int(first[5:7])) and len(months) < 12:
         months.append((yy_, mm_))
         yy_, mm_ = (yy_, mm_ - 1) if mm_ > 1 else (yy_ - 1, 12)
@@ -483,7 +501,6 @@ def timeline(d):
         w = outline(str(day), MONO, 17, 0, 0, DIM)[1]
         o.append(txt(str(day), MONO, 17, x0 + (day - 1) * pitch + (pitch - 4 - w) / 2, y + 52, DIM))
     shades = [LINE, "#1f6b4c", "#2aa06b", GREEN]
-    today = d['generated'][:10]
     for r, (yr, mo) in enumerate(months):
         yy = y + 68 + r * rowp
         o.append(txt(f"{yr}-{mo:02d}", MONO, 19, 32, yy + 15, INK))
