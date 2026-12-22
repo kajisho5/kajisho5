@@ -76,7 +76,12 @@ class Layout(unittest.TestCase):
                     xml.dom.minidom.parseString(image)
                     self.assertNotIn('nan', image)
                     self.assertLess(len(image), 600_000)
-        for label, _, w in sheet.LINKS: xml.dom.minidom.parseString(sheet.link(label, w))
+        for label, _, share in sheet.LINKS: xml.dom.minidom.parseString(sheet.link(label, share))
+
+    def test_links_line_up_with_the_table(self):
+        """README.md に書いた幅と、画像の幅がずれると、リンクの境目が上の表とそろわない。"""
+        readme = (pathlib.Path(__file__).parent.parent / 'README.md').read_text(encoding='utf-8')
+        for _, name, share in sheet.LINKS: self.assertIn(f'src="assets/{name}.svg" width="{share}%"', readme)
 
     def test_one_row_per_repository(self):
         rows = sheet.latest([dict(repo='sample-app', tag='v2', date='2026-12-02'), dict(repo='sample-app', tag='v1', date='2026-12-01'), dict(repo='sample-kit', tag='v1', date='2026-11-30')])

@@ -183,7 +183,7 @@ def main(argv):
     out = ROOT / 'assets'
     out.mkdir(exist_ok=True)
     files = {'well.svg': well(data), 'sheet.svg': sheet(data)}
-    files.update({f'{name}.svg': link(label, w) for label, name, w in LINKS})
+    files.update({f'{name}.svg': link(label, share) for label, name, share in LINKS})
     for name, body in files.items():   # 全部作れてから書く(途中で止まったら前日の画像を残す)
         (out / name).write_text(body, encoding='utf-8')
         print(f"assets/{name}: {len(body):,} bytes")

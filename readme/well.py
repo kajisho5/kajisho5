@@ -228,9 +228,8 @@ def cave(s, d, css, defs):
     for k in range(2):   # 波紋は水面より下の半分だけ描く
         o.append(f'<path class="rp" style="animation-delay:{delay(land() + k * .34)}" d="M{n1(x-26)} {n1(wy)}a26 5 0 0 0 52 0" fill="none" stroke="#dffaff" stroke-width="2.6" vector-effect="non-scaling-stroke"/>')
     o.append(f'<path d="M0 {n1(wy)}H{W}" stroke="#c9f6ff" stroke-width="3"/>')
-    for g in range(2):   # 波は2組にまとめて、逆向きにゆっくり揺らす
-        ps = ''.join(f'<path d="M-60 {n1(wy+34+j*42)}' + ''.join(f'q{26+j*3} {-9-j} {52+j*6} 0t{52+j*6} 0' for _ in range(9)) + f'" stroke-opacity="{.3-.045*j:.2f}"/>' for j in range(g, 5, 2))
-        o.append(f'<g class="wave{g}" fill="none" stroke="#bff4ff" stroke-width="3">{ps}</g>')
+    waves = ''.join(f'<path d="M-60 {n1(wy+34+j*42)}' + ''.join(f'q{26+j*3} {-9-j} {52+j*6} 0t{52+j*6} 0' for _ in range(9)) + f'" stroke-opacity="{.3-.045*j:.2f}"/>' for j in range(5))
+    o.append(f'<g class="wave" fill="none" stroke="#bff4ff" stroke-width="3">{waves}</g>')
     n = num(d['stars']['featured'])
     cap = min(84, logo_cap(n, 470))
     tx, ty = 236, wy + 56
@@ -240,8 +239,8 @@ def cave(s, d, css, defs):
     o.append(text('A local video editor for coding agents', REGULAR, 25, tx, ty + cap + 84, '#e3f8ff'))
     o.append(f'</g><path d="{shape}" fill="none" stroke="#4a6bd0" stroke-width="3.5"/>')
     css.append(f'.rp{{opacity:0;transform-origin:{n1(x)}px {n1(wy)}px;animation:rp {ORBIT}s cubic-bezier(.15,.6,.3,1) infinite}}'
-               '@keyframes rp{0%{transform:scale(1);opacity:1}56%,100%{transform:scale(18);opacity:0}}'
-               '.wave0{animation:wave 6s steps(54) infinite alternate}.wave1{animation:wave 7.5s steps(54) -3s infinite alternate-reverse}'   # ゆっくり動くので、毎秒10コマほどで足りる
+               '@keyframes rp{0%{transform:scale(1);opacity:1}56%,100%{transform:scale(14);opacity:0}}'
+               '.wave{animation:wave 6s steps(54) infinite alternate}'   # ゆっくり動くので、毎秒10コマほどで足りる
                '@keyframes wave{from{transform:translateX(-24px)}to{transform:translateX(30px)}}'
                f'.hit{{transform-origin:166px {n1(ty+cap/2+2)}px;animation:hit {ORBIT}s ease-out {delay(land() + .5)} infinite}}'
                f'@keyframes hit{{0%{{transform:scale(1);fill:#fff}}5%{{transform:scale(1.16);fill:{YELLOW}}}26%,100%{{transform:scale(1);fill:#fff}}}}')

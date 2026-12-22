@@ -6,9 +6,9 @@ from draw import (BOLD, INK, MEDIUM, PAPER, REGULAR, SUB, W, assign_patterns, fi
 from well import MONTHS, TONES, tone
 
 EDGE = 48                                   # 左右の余白
-COLUMNS = (0, 352, 560, W)                  # 下の表とリンクで共通の区切り
-# リンク: (表示名, ファイル名, 幅)。3枚を横に並べると、上の表の区切りとそろう
-LINKS = [('seventh-well.com', 'link-web', 352), ('X', 'link-x', 208), ('LinkedIn', 'link-linkedin', 280)]
+# リンク: (表示名, ファイル名, README.md での幅の%)。合計を100未満にして、3枚が必ず1行に並ぶようにする
+LINKS = [('seventh-well.com', 'link-web', 41.9), ('X', 'link-x', 24.7), ('LinkedIn', 'link-linkedin', 33.3)]
+COLUMNS = (0, W * .419, W * .666)           # 上の表の区切り。下に並ぶリンクの境目とそろえる
 LATEST = 5
 WOOD, GROOVE, TAG = '#c9965a', '#1b2238', '#f7f3e6'
 
@@ -78,7 +78,7 @@ def table(d, y):
     cells = [(num(sum(prs.values())), 'pull requests', f'{num(prs["merged"])} merged'), (num(sum(issues.values())), 'issues', f'{num(issues["closed"])} closed'),
              (num(d['repositories']), 'repositories', 'public only')]
     bottom = y + 124
-    o = [f'<path d="M0 {y}H{W}M0 {bottom}H{W}' + ''.join(f'M{c} {y}V{bottom}' for c in COLUMNS[1:3]) + f'" stroke="{INK}" stroke-width="2.5"/>']
+    o = [f'<path d="M0 {y}H{W}M0 {bottom}H{W}' + ''.join(f'M{n1(c)} {y}V{bottom}' for c in COLUMNS[1:]) + f'" stroke="{INK}" stroke-width="2.5"/>']
     for c, (value, unit, note) in zip(COLUMNS, cells):
         x = c + (EDGE if not c else 28)
         o += [text(value, BOLD, 33, x, y + 44, INK), text(unit, REGULAR, 24, x, y + 74, INK), text(note, REGULAR, 24, x, y + 104, SUB)]
@@ -103,8 +103,9 @@ def sheet(d):
     return svg(W, round(y), title, f'<rect width="{W}" height="{round(y)}" fill="{PAPER}"/><path d="M0 2H{W}" stroke="{INK}" stroke-width="4"/>' + ''.join(o), defs=''.join(defs))
 
 
-def link(label, w):
+def link(label, share):
     """リンク1枚。左端の縦線は、上の表の区切りの続き。"""
+    w = n1(W * share / 100)
     first = label == LINKS[0][0]
     x = EDGE if first else 28
     ax = x + width(label, BOLD, 27) + 12
