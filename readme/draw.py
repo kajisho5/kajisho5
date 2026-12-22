@@ -159,5 +159,6 @@ def pattern(pid, name, color):
 def svg(w, h, title, body, css='', defs='', still=''):
     """css の動きは「視差効果を減らす」設定では止まる。still は止めたときに足す指定。"""
     style = f'<style>{re.sub(chr(10) + " *", "", css)}@media (prefers-reduced-motion:reduce){{*{{animation:none!important}}{still}}}</style>' if css else ''
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{title}">'
+    # 表示の大きさが1画素に満たない端数で丸められると、縦横比を保つために端へ細い隙間ができる。none にして枠いっぱいに描く
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" preserveAspectRatio="none" role="img" aria-label="{title}">'
             f'<title>{title}</title>{style}{f"<defs>{defs}</defs>" if defs else ""}{body}</svg>\n')
