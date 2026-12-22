@@ -28,6 +28,9 @@ jobs:
       - name: Install tools
         run: python3 -m pip install --user --break-system-packages fonttools uharfbuzz
 
+      - name: Test
+        run: python3 -m unittest discover -s readme
+
       - name: Build images
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
