@@ -10,7 +10,7 @@
 import datetime, json, math, random
 from collections import Counter
 
-from draw import (BOLD, HERE, INK, MEDIUM, PAPER, REGULAR, W, YELLOW, assign_patterns, logo, logo_cap, logo_width, mix, n1, num,
+from draw import (BOLD, HERE, INK, MEDIUM, MONO, PAPER, REGULAR, W, YELLOW, assign_patterns, logo, logo_cap, logo_width, mix, n1, num,
                   pattern, readable, ring, star, svg, text, width)
 
 MAP_BOTTOM, GROUND = 508, 792                      # 平面図の下端、地表
@@ -44,7 +44,7 @@ class Section:
         self.depth = max(1500, 130 * len(months))
         self.bottom = GROUND + self.depth
         self.water = self.bottom + 246
-        self.end = self.bottom + 560
+        self.end = self.bottom + 604
         self.patterns = assign_patterns([k for k, _ in d['languages']])
         self.layers, c = [], 0
         for m, langs in months:
@@ -237,11 +237,15 @@ def cave(s, d, css, defs):
     o.append(logo(n, tx, ty, cap, '#ffffff'))
     o.append(text('stars on ffmpeg-skill', BOLD, 33, tx, ty + cap + 48, '#ffffff'))
     o.append(text('A local video editor for coding agents', REGULAR, 25, tx, ty + cap + 84, '#e3f8ff'))
+    command, by = 'npx ffmpeg-skill setup', ty + cap + 128
+    o.append(text('$', MONO, 26, tx, by, '#8fd8f5') + text(command, MONO, 26, tx + 26, by, '#ffffff'))
+    o.append(f'<rect class="cursor" x="{n1(tx + 26 + width(command, MONO, 26) + 5)}" y="{n1(by-21)}" width="13" height="27" fill="#fff"/>')
     o.append(f'</g><path d="{shape}" fill="none" stroke="#4a6bd0" stroke-width="3.5"/>')
     css.append(f'.rp{{opacity:0;transform-origin:{n1(x)}px {n1(wy)}px;animation:rp {ORBIT}s cubic-bezier(.15,.6,.3,1) infinite}}'
                '@keyframes rp{0%{transform:scale(1);opacity:1}56%,100%{transform:scale(14);opacity:0}}'
                '.wave{animation:wave 6s steps(54) infinite alternate}'   # ゆっくり動くので、毎秒10コマほどで足りる
                '@keyframes wave{from{transform:translateX(-24px)}to{transform:translateX(30px)}}'
+               '.cursor{animation:cursor 1.1s step-end infinite}@keyframes cursor{50%{opacity:0}}'
                f'.hit{{transform-origin:166px {n1(ty+cap/2+2)}px;animation:hit {ORBIT}s ease-out {delay(land() + .5)} infinite}}'
                f'@keyframes hit{{0%{{transform:scale(1);fill:#fff}}5%{{transform:scale(1.16);fill:{YELLOW}}}26%,100%{{transform:scale(1);fill:#fff}}}}')
     return o

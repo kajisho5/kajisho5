@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 
 HERE = pathlib.Path(__file__).resolve().parent
 W = 840                      # 画像の幅。README の表示幅に合わせて縮む(スマホでは約0.43倍)
-REGULAR, MEDIUM, BOLD = 'Geist-Regular.ttf', 'Geist-Medium.ttf', 'Geist-Bold.ttf'
+REGULAR, MEDIUM, BOLD, MONO = 'Geist-Regular.ttf', 'Geist-Medium.ttf', 'Geist-Bold.ttf', 'GeistMono-Regular.ttf'
 INK, SUB, PAPER, YELLOW = '#121a30', '#44506b', '#dbe7e3', '#ffd60a'
 LOGO = json.loads((HERE / 'goodtimes.json').read_text(encoding='utf-8'))
 CAP = 727                    # ロゴ書体の、元データでの字の高さ

@@ -75,13 +75,17 @@ def core_box(d, patterns, defs, y):
 def table(d, y):
     """件数の表。公開リポだけを数えている。"""
     prs, issues = d['prs'], d['issues']
-    cells = [(num(sum(prs.values())), 'pull requests', f'{num(prs["merged"])} merged'), (num(sum(issues.values())), 'issues', f'{num(issues["closed"])} closed'),
-             (num(d['repositories']), 'repositories', 'public only')]
-    bottom = y + 124
+    cells = [(num(sum(prs.values())), 'pull requests', f'{num(prs["merged"])} merged', f'{num(prs["open"])} open, {num(prs["closed"])} closed'),
+             (num(sum(issues.values())), 'issues', f'{num(issues["closed"])} closed', f'{num(issues["open"])} open'),
+             (num(d['repositories']), 'repositories', 'public only', f'{num(d["stars"]["total"])} stars in all')]
+    bottom = y + 154
     o = [f'<path d="M0 {y}H{W}M0 {bottom}H{W}' + ''.join(f'M{n1(c)} {y}V{bottom}' for c in COLUMNS[1:]) + f'" stroke="{INK}" stroke-width="2.5"/>']
-    for c, (value, unit, note) in zip(COLUMNS, cells):
+    for c, right, (value, unit, *notes) in zip(COLUMNS, (*COLUMNS[1:], W), cells):
         x = c + (EDGE if not c else 28)
-        o += [text(value, BOLD, 33, x, y + 44, INK), text(unit, REGULAR, 24, x, y + 74, INK), text(note, REGULAR, 24, x, y + 104, SUB)]
+        o += [text(value, BOLD, 33, x, y + 44, INK), text(unit, REGULAR, 24, x, y + 74, INK)]
+        for i, note in enumerate(notes):
+            note, size = fit(note, REGULAR, 24, right - x - 12)
+            o.append(text(note, REGULAR, size, x, y + 104 + i * 30, SUB))
     return o, bottom
 
 
