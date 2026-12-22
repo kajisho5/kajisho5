@@ -36,12 +36,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 readme/build.py --dump "$RUNNER_TEMP/data.json"
 
-      - name: Diagnose
-        if: github.event_name == 'pull_request'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 readme/diag.py
-
       - name: Show the numbers
         run: cat "$RUNNER_TEMP/data.json"
 
