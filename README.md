@@ -1,7 +1,3 @@
-<a href="https://github.com/kajisho5/ffmpeg-skill"><img src="assets/hero.svg" width="100%" alt="SEVENTHWELL. VIDEO. SOUND. CODE. ffmpeg-skill: a local video editor for coding agents."></a>
-<img src="assets/stats.svg" width="100%" alt="GitHub activity in public repositories over the last year: commits, top languages, pull requests, issues, stars and repositories.">
-<img src="assets/timeline.svg" width="100%" alt="Releases by day, and the latest releases.">
-
-<a href="https://seventh-well.com/"><img src="assets/link-web.svg" width="33%" alt="seventh-well.com"></a><a href="https://x.com/kebura_P"><img src="assets/link-x.svg" width="33%" alt="X"></a><a href="https://www.linkedin.com/in/seventhwell"><img src="assets/link-linkedin.svg" width="33%" alt="LinkedIn"></a>
-
-<img src="assets/footer.svg" width="100%" alt="SEVENTHWELL">
+<a href="https://github.com/kajisho5/ffmpeg-skill"><img src="assets/well.svg" width="100%" align="top" alt="SEVENTHWELL, drawn as a cross-section of a well. Depth counts commits, each layer is a month, rock patterns are languages, bars are releases per day, and the water at the bottom holds the stars of ffmpeg-skill, a local video editor for coding agents. VIDEO. SOUND. CODE."></a>
+<img src="assets/sheet.svg" width="100%" align="top" alt="Legend of the section, the latest releases, and counts of pull requests, issues and public repositories.">
+<a href="https://seventh-well.com/"><img src="assets/link-web.svg" width="41.9%" align="top" alt="seventh-well.com"></a><a href="https://x.com/kebura_P"><img src="assets/link-x.svg" width="24.7%" align="top" alt="X"></a><a href="https://www.linkedin.com/in/seventhwell"><img src="assets/link-linkedin.svg" width="33.3%" align="top" alt="LinkedIn"></a>
